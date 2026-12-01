@@ -183,6 +183,27 @@ module.exports = class AudioNotes extends Plugin {
     } finally { this.runtime.shutdown(); this.busy = false; this.progress(this.state.jobs.some(j => j.status === 'error') ? 'Needs attention — click to retry' : 'Ready'); }
   }
   cancel() { this.controller?.abort(); this.setupController?.abort(); }
+  async removeJob(id) {
+    const index = this.state.jobs.findIndex(job => job.id === id);
+    if (index === -1) return;
+    const job = this.state.jobs[index];
+    if (this.current?.id === id || job.status === 'processing' || this.state.session?.id === id || this.pendingAudio?.job.id === id) {
+      throw new Error('Cancel processing or finish saving this recording before removing it from history.');
+    }
+    this.state.jobs.splice(index, 1);
+    try { await this.persist(); }
+    catch (error) {
+      this.state.jobs.splice(Math.min(index, this.state.jobs.length), 0, job);
+      throw error;
+    }
+    this.progress(this.busy ? this.lastProgress : this.state.jobs.some(j => j.status === 'error') ? 'Needs attention — click to retry' : 'Ready');
+  }
+  async openJobNote(job) {
+    const file = job.output && this.app.vault.getAbstractFileByPath(job.output);
+    if (!(file instanceof TFile)) throw new Error('The output note no longer exists. You can remove this entry from history.');
+    // Open an existing file directly: resolving a missing link can create a blank note.
+    await this.app.workspace.getLeaf(true).openFile(file);
+  }
   async setEnabled(value) {
     this.state.settings.enabled = value;
     if (!value && this.controller) { this.pausing = true; this.controller.abort(); }
@@ -216,14 +237,16 @@ class QueueModal extends Modal {
     const p = this.plugin, el = this.contentEl; el.empty();
     el.createEl('h2', { text: 'VMO Audio Notes' });
     el.createEl('p', { text: p.lastProgress || 'Ready' });
+    el.createEl('p', { text: 'Remove from history forgets an entry and its saved processing progress. Your notes and audio files are kept. Cancel active processing before removing its entry.' });
     new Setting(el).setName('Automatic processing').setDesc('Pausing saves progress. Resume continues queued recordings.').addToggle(t => t.setValue(p.state.settings.enabled).onChange(value => p.safe(() => p.setEnabled(value))));
     new Setting(el).addButton(b => b.setButtonText(p.state.session ? 'Stop recording' : 'Start recording').onClick(() => p.safe(() => p.toggleRecording()))).addButton(b => b.setButtonText('Cancel processing').setDisabled(!p.controller && !p.setupController).onClick(() => p.cancel()));
     if (p.pendingAudio) new Setting(el).setName('Unsaved recording — keep Obsidian open').addButton(b => b.setButtonText('Retry saving audio').setCta().onClick(() => p.safe(async () => { const a = p.pendingAudio; await p.saveRecording(a.job, a.buffer, a.extension); })));
     if (!p.state.jobs.length) el.createEl('p', { text: 'Open a note, then use Start recording. Your audio note will appear beside that note.' });
     for (const job of p.state.jobs.slice().reverse().slice(0, 30)) {
       const row = new Setting(el).setName(`Audio Note ${job.stamp}`).setDesc(`${job.status} · ${job.folder || 'Vault root'}${job.error ? '\n' + job.error : ''}`);
-      if (job.output) row.addButton(b => b.setButtonText('Open note').onClick(() => p.app.workspace.openLinkText(job.output, '', true)));
+      if (job.output && p.app.vault.getAbstractFileByPath(job.output) instanceof TFile) row.addButton(b => b.setButtonText('Open note').onClick(() => p.safe(() => p.openJobNote(job))));
       if (['error', 'cancelled'].includes(job.status)) row.addButton(b => b.setButtonText('Retry').onClick(() => p.safe(async () => { job.status = 'queued'; job.error = ''; await p.persist(); p.kick(); this.render(); })));
+      row.addButton(b => b.setButtonText('Remove from history').setDisabled(p.current?.id === job.id || job.status === 'processing' || p.state.session?.id === job.id || p.pendingAudio?.job.id === job.id).onClick(() => p.safe(() => p.removeJob(job.id))));
     }
   }
 }

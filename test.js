@@ -83,3 +83,59 @@ test('audio embedding preserves unsaved editor changes',async()=>{
  h.p.app.workspace.getLeavesOfType=()=>[{view:{file:h.source,editor}}];await h.p.toggleRecording();await h.p.toggleRecording();await h.recorder.saveRecording(Buffer.from('audio'));
  assert(editorText.startsWith('Unsaved user writing'));assert(editorText.includes('Recording'));assert.equal(h.texts.get(h.source.path),'Original text');
 });
+
+test('removing an orphaned error persists across restart and preserves every vault file', async () => {
+ const h=harness(), failed={id:'orphan',status:'error',audio:'deleted.m4a',output:'deleted.md',error:'The output note was edited to remove its job marker.'}, keep={id:'keep',status:'done'};
+ h.p.state.jobs=[keep,failed];let saved,lastStatus;h.p.saveData=async state=>{saved=JSON.parse(JSON.stringify(state));};h.p.progress=text=>{lastStatus=text;};
+ const files=[...h.files],texts=[...h.texts];await h.p.removeJob('orphan');
+ assert.deepEqual(h.p.state.jobs,[keep]);assert.deepEqual(saved.jobs,[keep]);assert.equal(lastStatus,'Ready');assert.deepEqual([...h.files],files);assert.deepEqual([...h.texts],texts);
+ const reopened=harness();reopened.p.state=saved;await reopened.p.recover();assert.deepEqual(reopened.p.state.jobs,[keep]);
+ await h.p.removeJob('orphan');assert.deepEqual(h.p.state.jobs,[keep]);
+});
+test('completed, cancelled and queued jobs can be removed without deleting their files', async () => {
+ for(const status of ['done','cancelled','queued']) {
+  const h=harness(), audio=h.add('Class room/recording.m4a','audio'),output=h.add('Class room/output.md','My edited note');
+  h.p.state.jobs=[{id:'remove',status,audio:audio.path,output:output.path}];await h.p.removeJob('remove');
+  assert.equal(h.p.state.jobs.length,0);assert.equal(h.texts.get(audio.path),'audio');assert.equal(h.texts.get(output.path),'My edited note');
+ }
+});
+test('marker error can be dismissed without repairing or changing the output note', async () => {
+ const h=harness(), output=h.add('Class room/output.md','No job marker; retain this text');
+ h.p.state.jobs=[{id:'error',status:'error',output:output.path}];await h.p.removeJob('error');
+ assert.equal(h.texts.get(output.path),'No job marker; retain this text');assert.equal(h.p.state.jobs.length,0);
+});
+test('active processing and pending recording saves cannot be removed', async () => {
+ for(const active of ['current','processing','session','pending']) {
+  const h=harness(), job={id:'active',status:'queued'};h.p.state.jobs=[job];
+  if(active==='current')h.p.current=job;
+  if(active==='processing')job.status='processing';
+  if(active==='session')h.p.state.session=job;
+  if(active==='pending')h.p.pendingAudio={job};
+  await assert.rejects(h.p.removeJob(job.id),/Cancel processing or finish saving/);assert.deepEqual(h.p.state.jobs,[job]);
+ }
+});
+test('failed persistence restores the removed job at its original position', async () => {
+ const h=harness(), jobs=[{id:'a'},{id:'b',status:'error'},{id:'c'}];h.p.state.jobs=[...jobs];h.p.saveData=async()=>{throw Error('Disk full');};
+ await assert.rejects(h.p.removeJob('b'),/Disk full/);assert.deepEqual(h.p.state.jobs,jobs);
+});
+test('removing another entry keeps current processing and remaining error status intact', async () => {
+ const h=harness(),current={id:'active',status:'processing'},failed={id:'error',status:'error'},done={id:'done',status:'done'};
+ h.p.state.jobs=[current,failed,done];h.p.current=current;h.p.busy=true;h.p.lastProgress='Transcribing 2/3';let status;h.p.progress=text=>{status=text;};
+ await h.p.removeJob('done');assert.equal(status,'Transcribing 2/3');assert.equal(h.p.current,current);
+ h.p.busy=false;h.p.current=null;await h.p.removeJob('error');assert.equal(status,'Ready');
+});
+test('removing one of several errors continues to signal the remaining error', async () => {
+ const h=harness();h.p.state.jobs=[{id:'a',status:'error'},{id:'b',status:'error'}];let status;h.p.progress=text=>{status=text;};
+ await h.p.removeJob('a');assert.equal(status,'Needs attention — click to retry');
+});
+test('removed queued jobs are never processed', async () => {
+ const h=harness();h.p.state.jobs=[{id:'removed',status:'queued'}];h.p.runtime.transcribe=async()=>{assert.fail('Removed job was processed');};
+ await h.p.removeJob('removed');await h.p.processQueue();assert.equal(h.p.state.jobs.length,0);
+});
+test('open note uses the existing file and never recreates a deleted output', async () => {
+ const h=harness(), file=h.add('Class room/output.md','Text'),job={output:file.path};let opened=[];
+ h.p.app.workspace.getLeaf=()=>({openFile:async f=>{opened.push(f);}});
+ await h.p.openJobNote(job);assert.deepEqual(opened,[file]);
+ h.files.delete(file.path);h.texts.delete(file.path);
+ await assert.rejects(h.p.openJobNote(job),/no longer exists/);assert.deepEqual(opened,[file]);assert.equal(h.files.has(file.path),false);
+});

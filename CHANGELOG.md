@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+- Add **Remove from history** to discard completed, failed, cancelled, or queued jobs without deleting notes or recordings.
+- Persist removals across restarts and require active processing to stop before an entry can be removed.
+- Hide **Open note** for missing output files and prevent stale buttons from recreating deleted notes.
+- Restore an entry if saving its removal fails, and clear the stale error status after the last failed entry is removed.
+
 ## 1.0.0
 
 - Start and stop Obsidian’s native recorder through a companion button or command.

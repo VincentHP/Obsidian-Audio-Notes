@@ -55,10 +55,13 @@ To process an existing recording, right-click its audio file and choose **Transc
 - **Stop recording:** click the recording button again; transcription starts afterward.
 - **Cancel processing:** keeps the recording and completed chunks. Use **Retry** to continue.
 - **Automatic processing off:** pauses the current job and queue. Turn it on to resume.
+- **Remove from history:** permanently forgets the selected job and its saved processing progress, including failed entries whose files were deleted. Remaining notes and audio files are kept. Cancel active processing and wait for it to stop before removing its entry. Removed jobs stay removed after restarting Obsidian; an existing recording can be queued again from its right-click menu.
 - Keep Obsidian open while recording. The native recorder does not persist audio until recording stops; crashes during recording can lose unsaved audio.
 - Closing Obsidian during processing leaves saved checkpoints that resume on the next launch.
 
 The transcript is written before summarization. If Qwen fails, the transcript remains available. Retrying replaces only an untouched summary placeholder; if that placeholder was edited, the generated summary is appended instead. Keep the hidden `vmo-audio-job` and `vmo-summary` HTML comments until processing finishes, since they prevent duplicate writes.
+
+**Open note** is shown only while the output file exists. If the file was deleted, opening the entry will not recreate an empty note. Use **Remove from history** to dismiss an unwanted entry without repairing missing files or job markers.
 
 ## Privacy and resource use
 
@@ -78,7 +81,7 @@ Queue checkpoints and configuration live in the plugin’s local `data.json`. Th
 
 ## Verification
 
-The automated suite contains **21 checks** covering folder switching, filename collisions, cancellation, pause/resume, restart recovery, chunk checkpoints, summary failures, preserving edited notes and unsaved editor content, subprocess cleanup, and structured Qwen output.
+The automated suite contains **30 checks** covering folder switching, filename collisions, cancellation, pause/resume, restart recovery, chunk checkpoints, summary failures, preserving edited notes and unsaved editor content, subprocess cleanup, structured Qwen output, persistent history removal, and safe handling of missing output files.
 
 Synthetic benchmarks on an M2 / 8 GB Mac with `small.en` and `qwen3:4b`:
 
